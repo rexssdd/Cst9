@@ -285,7 +285,7 @@ def render_evaluation(result, label_column):
     with matrix_column:
         st.markdown("### Confusion matrix")
         st.dataframe(
-            matrix.style.format("{:,}").background_gradient(cmap="Blues", axis=None),
+            matrix.style.format("{:,}"),
             use_container_width=True,
         )
         st.caption(
