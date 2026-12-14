@@ -4,6 +4,19 @@ import joblib
 import numpy as np
 import pandas as pd
 import streamlit as st
+from sklearn.metrics import (
+    accuracy_score,
+    average_precision_score,
+    balanced_accuracy_score,
+    classification_report,
+    cohen_kappa_score,
+    confusion_matrix,
+    f1_score,
+    matthews_corrcoef,
+    precision_score,
+    recall_score,
+    roc_auc_score,
+)
 
 
 MODEL_PATH = Path(__file__).with_name("cst9_cpu_model.joblib")
@@ -32,6 +45,57 @@ DEFAULT_VALUES = {
     "sbytes": 258.0,
 }
 DEFAULT_CATEGORIES = {"proto": "tcp", "service": "-", "state": "FIN"}
+LABEL_CANDIDATES = ("label", "target", "class", "attack", "y_true", "is_attack")
+METRIC_DESCRIPTIONS = {
+    "accuracy": "Correct predictions out of all predictions.",
+    "balanced_accuracy": "Average recall across Normal and Attack.",
+    "precision": "Attack predictions that were actually attacks.",
+    "recall": "Actual attacks that were detected.",
+    "specificity": "Actual normal records that were correctly identified.",
+    "f1": "Balance between precision and recall.",
+    "matthews_correlation": "Correlation between actual and predicted labels.",
+    "cohen_kappa": "Agreement adjusted for chance.",
+    "roc_auc": "Ability to rank attacks above normal records.",
+    "average_precision": "Area under the precision-recall curve.",
+    "negative_predictive_value": "Normal predictions that were actually normal.",
+    "false_positive_rate": "Normal records incorrectly flagged as attacks.",
+    "false_negative_rate": "Attacks missed by the model.",
+    "false_discovery_rate": "Attack predictions that were actually normal.",
+    "false_omission_rate": "Normal predictions that were actually attacks.",
+}
+
+
+def inject_style():
+    st.markdown(
+        """
+        <style>
+        [data-testid="stMetric"] {
+            background: rgba(255, 255, 255, 0.035);
+            border: 1px solid rgba(255, 255, 255, 0.10);
+            border-radius: 14px;
+            padding: 14px;
+        }
+        [data-testid="stMetricLabel"] {
+            font-size: 0.86rem;
+        }
+        .hero {
+            padding: 1.1rem 1.25rem;
+            border-radius: 18px;
+            background: linear-gradient(120deg, rgba(37,99,235,.22), rgba(16,185,129,.12));
+            border: 1px solid rgba(255,255,255,.10);
+            margin-bottom: 1.25rem;
+        }
+        .hero h2 {
+            margin: 0 0 .25rem 0;
+        }
+        .hero p {
+            margin: 0;
+            opacity: .82;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 @st.cache_resource
@@ -66,6 +130,202 @@ def category_options(model, column):
     column_index = CATEGORICAL_FEATURES.index(column)
     values = encoder.categories_[column_index].tolist()
     return sorted(values, key=str)
+
+
+def find_label_column(frame):
+    normalized = {str(column).strip().lower(): column for column in frame.columns}
+    for candidate in LABEL_CANDIDATES:
+        if candidate in normalized:
+            return normalized[candidate]
+    return None
+
+
+def normalize_binary_labels(values):
+    numeric = pd.to_numeric(values, errors="coerce")
+    if numeric.notna().all() and set(numeric.unique()).issubset({0, 1}):
+        return numeric.astype(int).to_numpy()
+
+    mapping = {
+        "0": 0,
+        "normal": 0,
+        "benign": 0,
+        "legitimate": 0,
+        "not_attack": 0,
+        "1": 1,
+        "attack": 1,
+        "anomaly": 1,
+        "malicious": 1,
+        "intrusion": 1,
+    }
+    normalized = values.astype(str).str.strip().str.lower().map(mapping)
+    if normalized.isna().any():
+        invalid = sorted(set(values[normalized.isna()].astype(str)))
+        raise ValueError(
+            "Ground-truth labels must be 0/1 or Normal/Attack "
+            f"(unrecognized values: {', '.join(invalid[:5])})"
+        )
+    return normalized.astype(int).to_numpy()
+
+
+def calculate_metrics(y_true, y_pred, scores):
+    tn, fp, fn, tp = confusion_matrix(y_true, y_pred, labels=[0, 1]).ravel()
+    tn, fp, fn, tp = map(int, (tn, fp, fn, tp))
+    specificity = tn / (tn + fp) if tn + fp else 0.0
+    negative_predictive_value = tn / (tn + fn) if tn + fn else 0.0
+    false_positive_rate = fp / (fp + tn) if fp + tn else 0.0
+    false_negative_rate = fn / (fn + tp) if fn + tp else 0.0
+    false_discovery_rate = fp / (fp + tp) if fp + tp else 0.0
+    false_omission_rate = fn / (fn + tn) if fn + tn else 0.0
+
+    metrics = {
+        "rows": len(y_true),
+        "accuracy": accuracy_score(y_true, y_pred),
+        "balanced_accuracy": balanced_accuracy_score(y_true, y_pred),
+        "precision": precision_score(y_true, y_pred, zero_division=0),
+        "recall": recall_score(y_true, y_pred, zero_division=0),
+        "specificity": specificity,
+        "f1": f1_score(y_true, y_pred, zero_division=0),
+        "matthews_correlation": matthews_corrcoef(y_true, y_pred),
+        "cohen_kappa": cohen_kappa_score(y_true, y_pred),
+        "negative_predictive_value": negative_predictive_value,
+        "false_positive_rate": false_positive_rate,
+        "false_negative_rate": false_negative_rate,
+        "false_discovery_rate": false_discovery_rate,
+        "false_omission_rate": false_omission_rate,
+        "tn": tn,
+        "fp": fp,
+        "fn": fn,
+        "tp": tp,
+        "normal_support": int((y_true == 0).sum()),
+        "attack_support": int((y_true == 1).sum()),
+    }
+
+    if len(np.unique(y_true)) == 2:
+        metrics["roc_auc"] = roc_auc_score(y_true, scores)
+        metrics["average_precision"] = average_precision_score(y_true, scores)
+    else:
+        metrics["roc_auc"] = None
+        metrics["average_precision"] = None
+
+    report = classification_report(
+        y_true,
+        y_pred,
+        labels=[0, 1],
+        target_names=["Normal", "Attack"],
+        output_dict=True,
+        zero_division=0,
+    )
+    report_frame = pd.DataFrame(report).T.reset_index(names="class")
+    matrix = pd.DataFrame(
+        [[tn, fp], [fn, tp]],
+        index=["Actual Normal", "Actual Attack"],
+        columns=["Predicted Normal", "Predicted Attack"],
+    )
+    return metrics, matrix, report_frame
+
+
+def metric_value(value):
+    if value is None:
+        return "N/A"
+    if isinstance(value, (int, np.integer)):
+        return f"{int(value):,}"
+    return f"{float(value):.4f}"
+
+
+def render_metric_grid(metrics, keys):
+    columns = st.columns(len(keys))
+    for column, key in zip(columns, keys):
+        with column:
+            st.metric(key.replace("_", " ").title(), metric_value(metrics[key]))
+
+
+def render_evaluation(result, label_column):
+    st.markdown("## Evaluation dashboard")
+    try:
+        y_true = normalize_binary_labels(result[label_column])
+    except Exception as exc:
+        st.error(f"Could not evaluate ground truth: {exc}")
+        return
+
+    y_pred = (result["prediction"] == "Attack").astype(int).to_numpy()
+    scores = result["decision_score"].to_numpy(dtype=float)
+    metrics, matrix, report = calculate_metrics(y_true, y_pred, scores)
+
+    st.success(
+        f"Ground-truth column `{label_column}` detected. "
+        "Metrics are computed against the model's binary predictions."
+    )
+
+    render_metric_grid(
+        metrics,
+        ["accuracy", "balanced_accuracy", "precision", "recall", "f1"],
+    )
+    render_metric_grid(
+        metrics,
+        [
+            "specificity",
+            "negative_predictive_value",
+            "matthews_correlation",
+            "cohen_kappa",
+            "roc_auc",
+        ],
+    )
+    render_metric_grid(
+        metrics,
+        [
+            "average_precision",
+            "false_positive_rate",
+            "false_negative_rate",
+            "false_discovery_rate",
+            "false_omission_rate",
+        ],
+    )
+
+    matrix_column, report_column = st.columns([0.42, 0.58])
+    with matrix_column:
+        st.markdown("### Confusion matrix")
+        st.dataframe(
+            matrix.style.format("{:,}").background_gradient(cmap="Blues", axis=None),
+            use_container_width=True,
+        )
+        st.caption(
+            "Rows are actual labels; columns are predicted labels. "
+            "The attack class is positive."
+        )
+        count_columns = st.columns(2)
+        count_columns[0].metric("True positives", metrics["tp"])
+        count_columns[1].metric("True negatives", metrics["tn"])
+        count_columns[0].metric("False positives", metrics["fp"])
+        count_columns[1].metric("False negatives", metrics["fn"])
+
+    with report_column:
+        st.markdown("### Classification report")
+        st.dataframe(report, use_container_width=True, hide_index=True)
+        st.caption(
+            "The report includes per-class precision, recall, F1, support, "
+            "macro average, and weighted average."
+        )
+
+    with st.expander("Complete metric definitions and values"):
+        metric_table = pd.DataFrame(
+            [
+                {
+                    "metric": key,
+                    "value": metric_value(value),
+                    "description": METRIC_DESCRIPTIONS.get(key, "Evaluation count."),
+                }
+                for key, value in metrics.items()
+            ]
+        )
+        st.dataframe(metric_table, use_container_width=True, hide_index=True)
+
+    st.download_button(
+        "Download evaluation metrics",
+        data=pd.Series(metrics).to_json(indent=2).encode("utf-8"),
+        file_name="cst9_evaluation_metrics.json",
+        mime="application/json",
+        use_container_width=True,
+    )
 
 
 def render_manual(model, threshold):
@@ -118,12 +378,19 @@ def render_manual(model, threshold):
 
 
 def render_batch(model, threshold):
-    st.subheader("Batch CSV prediction")
+    st.subheader("Batch evaluation")
     st.caption(
-        "Upload a CSV containing the nine numerical fields and proto, service, and state."
+        "Upload a CSV with the required flow features. Include a `label` column "
+        "(0/1 or Normal/Attack) to automatically calculate evaluation metrics."
     )
-    uploaded = st.file_uploader("Choose CSV", type=["csv"], key="batch_csv")
+    uploaded = st.file_uploader(
+        "Choose a CSV dataset",
+        type=["csv"],
+        key="batch_csv",
+        help="Required: nine numeric features plus proto, service, and state.",
+    )
     if uploaded is None:
+        st.info("Upload a CSV to run predictions and evaluation.")
         return
 
     try:
@@ -143,12 +410,27 @@ def render_batch(model, threshold):
         st.error(f"Prediction failed: {exc}")
         return
 
+    label_column = find_label_column(frame)
     attack_count = int((result["prediction"] == "Attack").sum())
     normal_count = int((result["prediction"] == "Normal").sum())
-    metric_columns = st.columns(3)
-    metric_columns[0].metric("Rows", len(result))
-    metric_columns[1].metric("Attacks", attack_count)
-    metric_columns[2].metric("Normal", normal_count)
+
+    st.markdown("## Prediction summary")
+    summary_columns = st.columns(3)
+    summary_columns[0].metric("Rows", f"{len(result):,}")
+    summary_columns[1].metric("Predicted attacks", f"{attack_count:,}")
+    summary_columns[2].metric("Predicted normal", f"{normal_count:,}")
+
+    if label_column is None:
+        st.info(
+            "No ground-truth label column was found. Add `label`, `target`, "
+            "`class`, `attack`, `y_true`, or `is_attack` to calculate metrics."
+        )
+    else:
+        render_evaluation(result, label_column)
+
+    st.markdown("## Prediction results")
+    with st.expander("Preview uploaded data", expanded=False):
+        st.dataframe(frame.head(10), use_container_width=True)
     st.dataframe(result, use_container_width=True)
     st.download_button(
         "Download predictions",
@@ -182,8 +464,16 @@ def render_model_info(artifact, model, threshold):
 
 def main():
     st.set_page_config(page_title="CST9 Hybrid IDS", page_icon="shield", layout="wide")
-    st.title("CST9 Hybrid Intrusion Detection")
-    st.caption("Isolation Forest + RBF SVM network-flow classifier")
+    inject_style()
+    st.markdown(
+        """
+        <div class="hero">
+          <h2>CST9 Hybrid Intrusion Detection</h2>
+          <p>Isolation Forest feature augmentation + RBF SVM network-flow classifier</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
     try:
         artifact, model, threshold = load_model()
@@ -196,7 +486,9 @@ def main():
     st.sidebar.metric("Decision threshold", f"{threshold:.6f}")
     st.sidebar.caption("The model was trained on UNSW-NB15 official partitions.")
 
-    manual_tab, batch_tab, info_tab = st.tabs(["Manual prediction", "Batch CSV", "Model info"])
+    manual_tab, batch_tab, info_tab = st.tabs(
+        ["Manual prediction", "Batch evaluation", "Model info"]
+    )
     with manual_tab:
         render_manual(model, threshold)
     with batch_tab:
