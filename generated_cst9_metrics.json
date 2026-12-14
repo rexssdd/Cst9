@@ -1,0 +1,22 @@
+{
+  "rows": 20000,
+  "normal_rows": 10000,
+  "attack_rows": 10000,
+  "accuracy": 0.6045,
+  "precision": 0.55836032614766,
+  "recall": 0.9998,
+  "f1": 0.7165484125277718,
+  "tn": 2092,
+  "fp": 7908,
+  "fn": 2,
+  "tp": 9998,
+  "threshold": -0.4853211951607402,
+  "dataset_type": "synthetic-generated",
+  "generation_method": "class-conditioned bootstrap plus numeric perturbation",
+  "seed": 20261214,
+  "source_files": [
+    "C:\\Users\\rexce\\Downloads\\DataSets\\UNSW_NB15_training-set.csv",
+    "C:\\Users\\rexce\\Downloads\\DataSets\\UNSW_NB15_testing-set.csv"
+  ],
+  "exact_source_overlap_rows": 0
+}
