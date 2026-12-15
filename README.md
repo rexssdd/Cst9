@@ -15,6 +15,9 @@ The app accepts a single flow record or a CSV containing:
 - `sttl`, `ct_state_ttl`, `dload`, `rate`, `dmean`, `dttl`, `ackdat`, `sload`, `sbytes`
 - `proto`, `service`, `state`
 
+The Manual prediction tab includes **Run Attack demo** and **Run Normal demo**
+buttons. Each button loads a representative flow and predicts it in one click.
+
 The bundled `cst9_cpu_model.joblib` is generated from the official UNSW-NB15
 partitions using the notebook's selected E5 parameters.
 

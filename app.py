@@ -45,6 +45,34 @@ DEFAULT_VALUES = {
     "sbytes": 258.0,
 }
 DEFAULT_CATEGORIES = {"proto": "tcp", "service": "-", "state": "FIN"}
+ATTACK_DEMO = {
+    "sttl": 36.0,
+    "ct_state_ttl": 0.0,
+    "dload": 0.0,
+    "rate": 4391.768139446517,
+    "dmean": 562.0,
+    "dttl": 31.0,
+    "ackdat": 0.0032016486032941842,
+    "sload": 4480523.497832372,
+    "sbytes": 1769.0,
+    "proto": "tcp",
+    "service": "http",
+    "state": "FIN",
+}
+NORMAL_DEMO = {
+    "sttl": 31.0,
+    "ct_state_ttl": 0.0,
+    "dload": 2905838.8427002197,
+    "rate": 9050.666632963561,
+    "dmean": 152.0,
+    "dttl": 26.0,
+    "ackdat": 0.0,
+    "sload": 13265780.362187982,
+    "sbytes": 5429.0,
+    "proto": "tcp",
+    "service": "-",
+    "state": "FIN",
+}
 LABEL_CANDIDATES = ("label", "target", "class", "attack", "y_true", "is_attack")
 METRIC_DESCRIPTIONS = {
     "accuracy": "Correct predictions out of all predictions.",
@@ -332,6 +360,29 @@ def render_manual(model, threshold):
     st.subheader("Manual record")
     st.caption("Enter one network flow record and run the CST9 hybrid classifier.")
 
+    demo_columns = st.columns(2)
+    run_demo = None
+    with demo_columns[0]:
+        if st.button(
+            "Run Attack demo",
+            type="secondary",
+            use_container_width=True,
+            key="manual_attack_demo",
+        ):
+            run_demo = ATTACK_DEMO
+    with demo_columns[1]:
+        if st.button(
+            "Run Normal demo",
+            type="secondary",
+            use_container_width=True,
+            key="manual_normal_demo",
+        ):
+            run_demo = NORMAL_DEMO
+
+    if run_demo is not None:
+        for feature, value in run_demo.items():
+            st.session_state[f"manual_{feature}"] = value
+
     numeric_columns = st.columns(3)
     numeric_inputs = {}
     for index, feature in enumerate(NUMERIC_FEATURES):
@@ -357,7 +408,13 @@ def render_manual(model, threshold):
                 key=f"manual_{feature}",
             )
 
-    if st.button("Predict record", type="primary", use_container_width=True):
+    predict_record = st.button(
+        "Predict record",
+        type="primary",
+        use_container_width=True,
+        key="manual_predict",
+    )
+    if predict_record or run_demo is not None:
         record = pd.DataFrame([{**numeric_inputs, **category_inputs}])
         try:
             result = predict_frame(record, model, threshold)
